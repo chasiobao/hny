@@ -1,0 +1,1549 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ASCII New Year Tree 2027</title>
+  <style>
+    :root {
+      --bg: #07090f;
+      --panel: #0d111a;
+      --border: #1c2436;
+      --dim: rgb(96, 104, 122);
+      --accent: rgb(255, 196, 90);
+      --sign: rgb(176, 168, 196);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background: radial-gradient(circle at 50% 35%, #0f1422 0%, var(--bg) 70%);
+      color: #d8dee9;
+      font-family: Consolas, Menlo, "DejaVu Sans Mono", "Courier New", monospace;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      user-select: none;
+    }
+
+    .frame {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      padding: 10px;
+      max-width: 100vw;
+      max-height: 100vh;
+    }
+
+    canvas {
+      display: block;
+      background: #06080d;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.75), 0 0 40px rgba(255, 196, 90, 0.05);
+      max-width: 96vw;
+      max-height: calc(100vh - 70px);
+      width: auto;
+      height: auto;
+      touch-action: none;
+      cursor: default;
+    }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--dim);
+    }
+
+    .btn {
+      background: var(--panel);
+      color: var(--sign);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 5px 10px;
+      font-family: inherit;
+      font-size: 12px;
+      cursor: pointer;
+      transition: border-color 0.15s, color 0.15s, transform 0.1s;
+    }
+
+    .btn:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    .btn.active {
+      border-color: rgba(255, 196, 90, 0.55);
+      color: var(--accent);
+    }
+
+    .btn:active {
+      transform: scale(0.96);
+    }
+
+    .hint {
+      opacity: 0.75;
+    }
+
+    @media (max-width: 680px) {
+      .hint {
+        display: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <canvas id="screen"></canvas>
+    <div class="controls">
+      <button class="btn active" id="btnMusic">M · Music: ON</button>
+      <button class="btn" id="btnPause">Space · Pause</button>
+      <button class="btn" id="btnRestart">R · Restart</button>
+      <button class="btn" id="btnShot">S · Screenshot</button>
+      <span class="hint">Тяни ёлку или двигай подарки мышью/пальцем</span>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      // =========================================================
+      // 1. 16-битный чиптюн движок Jingle Bells (Web Audio API)
+      // =========================================================
+      const ChiptunePlayer = (() => {
+        let ctx = null;
+        let masterGain = null;
+        let delayNode = null;
+        let noiseBuffer = null;
+        let timerId = null;
+        let stepIdx = 0;
+        let nextTime = 0;
+        let enabled = true;
+        let unlocked = false;
+
+        // Темп: 132 BPM -> 1 восьмая нота (0.5 удара) = ~0.227 сек
+        const BPM = 132;
+        const STEP_DUR = 60 / BPM / 2; // длительность 1/8
+
+        // Частоты нот
+        const N = {
+          G2: 98.00, A2: 110.00, B2: 123.47,
+          C3: 130.81, D3: 146.83, E3: 164.81, F3: 174.61, G3: 196.00, A3: 220.00, B3: 246.94,
+          C4: 261.63, D4: 293.66, E4: 329.63, F4: 349.23, G4: 392.00, A4: 440.00, B4: 493.88,
+          C5: 523.25, D5: 587.33, E5: 659.25, F5: 698.46, G5: 783.99, A5: 880.00
+        };
+
+        const CHORDS = {
+          C:  [N.C4, N.E4, N.G4, N.C5],
+          F:  [N.F3, N.A3, N.C4, N.F4],
+          G7: [N.G3, N.B3, N.D4, N.F4],
+          G:  [N.G3, N.B3, N.D4, N.G4],
+          Dm: [N.D4, N.F4, N.A4, N.D5]
+        };
+
+        // Построение полной партии (Куплет + Припев) в шагах по 1/8 ноты
+        // Формат блока: [мелодия_в_восьмых], аккорд, бас-корень, бас-квинта
+        const rawBars = [
+          // === КУПЛЕТ ("Dashing through the snow...") ===
+          { mel: [[N.G4,2], [N.E5,2], [N.D5,2], [N.C5,2]], ch: "C",  b1: N.C3, b2: N.G2 },
+          { mel: [[N.G4,6], [N.G4,1], [N.G4,1]],           ch: "C",  b1: N.C3, b2: N.G2 },
+          { mel: [[N.G4,2], [N.E5,2], [N.D5,2], [N.C5,2]], ch: "C",  b1: N.C3, b2: N.G2 },
+          { mel: [[N.A4,6], [N.A4,2]],                     ch: "F",  b1: N.F2 || 87.31, b2: N.C3 },
+
+          { mel: [[N.A4,2], [N.F5,2], [N.E5,2], [N.D5,2]], ch: "Dm", b1: N.D3, b2: N.A2 },
+          { mel: [[N.B4,6], [0,2]],                        ch: "G7", b1: N.G2, b2: N.D3 },
+          { mel: [[N.G5,2], [N.G5,2], [N.F5,2], [N.D5,2]], ch: "G7", b1: N.G2, b2: N.D3 },
+          { mel: [[N.E5,6], [0,2]],                        ch: "C",  b1: N.C3, b2: N.G2 },
+
+          { mel: [[N.G4,2], [N.E5,2], [N.D5,2], [N.C5,2]], ch: "C",  b1: N.C3, b2: N.G2 },
+          { mel: [[N.G4,6], [N.G4,2]],                     ch: "C",  b1: N.C3, b2: N.G2 },
+          { mel: [[N.G4,2], [N.E5,2], [N.D5,2], [N.C5,2]], ch: "C",  b1: N.C3, b2: N.G2 },
+          { mel: [[N.A4,6], [N.A4,2]],                     ch: "F",  b1: 87.31, b2: N.C3 },
+
+          { mel: [[N.A4,2], [N.F5,2], [N.E5,2], [N.D5,2]], ch: "Dm", b1: N.D3, b2: N.A2 },
+          { mel: [[N.G5,2], [N.G5,2], [N.G5,2], [N.G5,1], [N.G5,1]], ch: "G7", b1: N.G2, b2: N.D3 },
+          { mel: [[N.A5,2], [N.G5,2], [N.F5,2], [N.D5,2]], ch: "G7", b1: N.G2, b2: N.D3 },
+          { mel: [[N.C5,6], [N.G4,2]],                     ch: "C",  b1: N.C3, b2: N.G2 },
+
+          // === ПРИПЕВ ("Jingle bells, jingle bells...") ===
+          { mel: [[N.E5,2], [N.E5,2], [N.E5,4]],           ch: "C",  b1: N.C3, b2: N.G2 },
+          { mel: [[N.E5,2], [N.E5,2], [N.E5,4]],           ch: "C",  b1: N.C3, b2: N.G2 },
+          { mel: [[N.E5,2], [N.G5,2], [N.C5,3], [N.D5,1]], ch: "C",  b1: N.C3, b2: N.G2 },
+          { mel: [[N.E5,6], [0,2]],                        ch: "C",  b1: N.C3, b2: N.G2 },
+
+          { mel: [[N.F5,2], [N.F5,2], [N.F5,3], [N.F5,1]], ch: "F",  b1: 87.31, b2: N.C3 },
+          { mel: [[N.F5,2], [N.E5,2], [N.E5,2], [N.E5,1], [N.E5,1]], ch: "C", b1: N.C3, b2: N.G2 },
+          { mel: [[N.E5,2], [N.D5,2], [N.D5,2], [N.E5,2]], ch: "G",  b1: N.D3, b2: N.A2 },
+          { mel: [[N.D5,4], [N.G5,4]],                     ch: "G7", b1: N.G2, b2: N.D3 },
+
+          { mel: [[N.E5,2], [N.E5,2], [N.E5,4]],           ch: "C",  b1: N.C3, b2: N.G2 },
+          { mel: [[N.E5,2], [N.E5,2], [N.E5,4]],           ch: "C",  b1: N.C3, b2: N.G2 },
+          { mel: [[N.E5,2], [N.G5,2], [N.C5,3], [N.D5,1]], ch: "C",  b1: N.C3, b2: N.G2 },
+          { mel: [[N.E5,6], [0,2]],                        ch: "C",  b1: N.C3, b2: N.G2 },
+
+          { mel: [[N.F5,2], [N.F5,2], [N.F5,3], [N.F5,1]], ch: "F",  b1: 87.31, b2: N.C3 },
+          { mel: [[N.F5,2], [N.E5,2], [N.E5,2], [N.E5,1], [N.E5,1]], ch: "C", b1: N.C3, b2: N.G2 },
+          { mel: [[N.G5,2], [N.G5,2], [N.F5,2], [N.D5,2]], ch: "G7", b1: N.G2, b2: N.D3 },
+          { mel: [[N.C5,6], [0,2]],                        ch: "C",  b1: N.C3, b2: N.G2 }
+        ];
+
+        // Разворачиваем ноты в массив из 256 восьмых шагов
+        const sequence = [];
+        for (const bar of rawBars) {
+          let stepInBar = 0;
+          const chordNotes = CHORDS[bar.ch];
+          for (const [freq, dur] of bar.mel) {
+            for (let k = 0; k < dur; k++) {
+              sequence.push({
+                leadFreq: k === 0 ? freq : 0,
+                leadDur: k === 0 ? dur * STEP_DUR : 0,
+                arpFreq: chordNotes[stepInBar % chordNotes.length],
+                bassFreq: stepInBar === 0 ? bar.b1 : stepInBar === 4 ? bar.b2 : 0,
+                stepInBar
+              });
+              stepInBar++;
+            }
+          }
+        }
+
+        function initAudio() {
+          if (ctx) return;
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (!AudioCtx) return;
+          ctx = new AudioCtx();
+
+          masterGain = ctx.createGain();
+          masterGain.gain.value = 0.24;
+
+          // Лёгкое 16-битное стерео/эхо для объёма
+          delayNode = ctx.createDelay(0.5);
+          delayNode.delayTime.value = STEP_DUR * 0.75;
+          const fb = ctx.createGain();
+          fb.gain.value = 0.22;
+          const wetFilter = ctx.createBiquadFilter();
+          wetFilter.type = "lowpass";
+          wetFilter.frequency.value = 2200;
+
+          delayNode.connect(wetFilter);
+          wetFilter.connect(fb);
+          fb.connect(delayNode);
+          wetFilter.connect(masterGain);
+
+          masterGain.connect(ctx.destination);
+
+          // Буфер белого шума для 16-битных бубенцов / хэта
+          const bufLen = Math.floor(ctx.sampleRate * 0.12);
+          noiseBuffer = ctx.createBuffer(1, bufLen, ctx.sampleRate);
+          const data = noiseBuffer.getChannelData(0);
+          for (let i = 0; i < bufLen; i++) {
+            data[i] = Math.random() * 2 - 1;
+          }
+        }
+
+        // 16-битный лид (два чуть расстроенных импульса через тёплый фильтр)
+        function playLead(freq, dur, time) {
+          const osc1 = ctx.createOscillator();
+          const osc2 = ctx.createOscillator();
+          const filter = ctx.createBiquadFilter();
+          const env = ctx.createGain();
+
+          osc1.type = "square";
+          osc2.type = "triangle";
+          osc1.frequency.setValueAtTime(freq, time);
+          osc2.frequency.setValueAtTime(freq * 1.003, time);
+
+          filter.type = "lowpass";
+          filter.frequency.setValueAtTime(3200, time);
+          filter.frequency.exponentialRampToValueAtTime(1400, time + dur * 0.9);
+
+          const release = Math.min(0.08, dur * 0.25);
+          env.gain.setValueAtTime(0.001, time);
+          env.gain.linearRampToValueAtTime(0.22, time + 0.015);
+          env.gain.exponentialRampToValueAtTime(0.11, time + dur * 0.65);
+          env.gain.exponentialRampToValueAtTime(0.001, time + dur - 0.005 + release);
+
+          osc1.connect(filter);
+          osc2.connect(filter);
+          filter.connect(env);
+          env.connect(masterGain);
+          env.connect(delayNode);
+
+          osc1.start(time);
+          osc2.start(time);
+          osc1.stop(time + dur + release);
+          osc2.stop(time + dur + release);
+        }
+
+        // Арпеджио-аккомпанемент
+        function playArp(freq, time) {
+          const osc = ctx.createOscillator();
+          const env = ctx.createGain();
+          osc.type = "triangle";
+          osc.frequency.setValueAtTime(freq, time);
+
+          env.gain.setValueAtTime(0.001, time);
+          env.gain.linearRampToValueAtTime(0.085, time + 0.01);
+          env.gain.exponentialRampToValueAtTime(0.001, time + STEP_DUR * 0.88);
+
+          osc.connect(env);
+          env.connect(masterGain);
+          env.connect(delayNode);
+
+          osc.start(time);
+          osc.stop(time + STEP_DUR * 0.92);
+        }
+
+        // 16-битный бас
+        function playBass(freq, time) {
+          const osc = ctx.createOscillator();
+          const filter = ctx.createBiquadFilter();
+          const env = ctx.createGain();
+          osc.type = "sawtooth";
+          osc.frequency.setValueAtTime(freq, time);
+
+          filter.type = "lowpass";
+          filter.frequency.setValueAtTime(480, time);
+
+          const dur = STEP_DUR * 3.2;
+          env.gain.setValueAtTime(0.001, time);
+          env.gain.linearRampToValueAtTime(0.24, time + 0.012);
+          env.gain.exponentialRampToValueAtTime(0.001, time + dur);
+
+          osc.connect(filter);
+          filter.connect(env);
+          env.connect(masterGain);
+
+          osc.start(time);
+          osc.stop(time + dur + 0.02);
+        }
+
+        // Перкуссия (бубенцы и мягкая бочка)
+        function playPerc(stepInBar, time) {
+          if (stepInBar % 2 === 1) {
+            // Слейбелл-хэт на слабую долю
+            const src = ctx.createBufferSource();
+            src.buffer = noiseBuffer;
+            const hp = ctx.createBiquadFilter();
+            hp.type = "highpass";
+            hp.frequency.value = 6500;
+            const env = ctx.createGain();
+            env.gain.setValueAtTime(0.055, time);
+            env.gain.exponentialRampToValueAtTime(0.001, time + 0.06);
+            src.connect(hp);
+            hp.connect(env);
+            env.connect(masterGain);
+            src.start(time);
+            src.stop(time + 0.065);
+          } else if (stepInBar === 0 || stepInBar === 4) {
+            // Мягкая ретро-бочка на 1 и 3 доли
+            const osc = ctx.createOscillator();
+            const env = ctx.createGain();
+            osc.type = "sine";
+            osc.frequency.setValueAtTime(125, time);
+            osc.frequency.exponentialRampToValueAtTime(42, time + 0.09);
+            env.gain.setValueAtTime(0.22, time);
+            env.gain.exponentialRampToValueAtTime(0.001, time + 0.11);
+            osc.connect(env);
+            env.connect(masterGain);
+            osc.start(time);
+            osc.stop(time + 0.12);
+          }
+        }
+
+        function scheduler() {
+          if (!enabled || !ctx || ctx.state !== "running") return;
+          while (nextTime < ctx.currentTime + 0.14) {
+            const st = sequence[stepIdx % sequence.length];
+            if (st.leadFreq > 0) playLead(st.leadFreq, st.leadDur * 0.95, nextTime);
+            playArp(st.arpFreq, nextTime);
+            if (st.bassFreq > 0) playBass(st.bassFreq, nextTime);
+            playPerc(st.stepInBar, nextTime);
+
+            nextTime += STEP_DUR;
+            stepIdx = (stepIdx + 1) % sequence.length;
+          }
+        }
+
+        function unlockAndStart() {
+          if (!enabled) return;
+          initAudio();
+          if (!ctx) return;
+          if (ctx.state === "suspended") {
+            ctx.resume().then(() => {
+              if (!unlocked) {
+                unlocked = true;
+                nextTime = ctx.currentTime + 0.05;
+              }
+            });
+          } else if (!unlocked) {
+            unlocked = true;
+            nextTime = ctx.currentTime + 0.05;
+          }
+          if (!timerId) {
+            timerId = setInterval(scheduler, 40);
+          }
+        }
+
+        function setEnabled(val) {
+          enabled = val;
+          if (enabled) {
+            unlockAndStart();
+            if (masterGain && ctx) {
+              masterGain.gain.setTargetAtTime(0.24, ctx.currentTime, 0.03);
+            }
+          } else {
+            if (masterGain && ctx) {
+              masterGain.gain.setTargetAtTime(0.0001, ctx.currentTime, 0.03);
+            }
+          }
+        }
+
+        function isEnabled() { return enabled; }
+        function isPlaying() { return enabled && unlocked && ctx && ctx.state === "running"; }
+
+        return { unlockAndStart, setEnabled, isEnabled, isPlaying };
+      })();
+
+      // =========================================================
+      // 2. Конфигурация 3D ASCII сцены
+      // =========================================================
+      const COLS = 88;
+      const ROWS = 74;
+      const CW = 9;
+      const CH = 14;
+      const FONT_PX = 14;
+      const W = COLS * CW;   // 792
+      const H = ROWS * CH;   // 1036
+      const TAU = Math.PI * 2;
+
+      const MONO = 'Consolas, Menlo, "DejaVu Sans Mono", "Courier New", monospace';
+      const MESSAGE = "H A P P Y   N E W   Y E A R   2 0 2 7";
+
+      const WHITE      = [245, 248, 255];
+      const GOLD       = [255, 198, 90];
+      const SILVER     = [210, 222, 240];
+      const RED        = [245, 58, 68];
+      const BLUE_BOX   = [62, 138, 255];
+      const GREEN_BOX  = [48, 208, 112];
+      const PURPLE_BOX = [188, 86, 245];
+      const TRUNK_COL  = [120, 78, 50];
+      const DIM_COL    = [96, 104, 122];
+      const SIGN_COL   = [176, 168, 196];
+
+      const GROUND = -0.84;
+      const Y0 = -0.46;
+      const Y1 = 1.05;
+
+      const T_GROW    = [0.4, 5.4];
+      const T_GARLAND = [5.1, 7.9];
+      const T_BALLS   = [6.1, 8.5];
+      const T_GIFTS   = [7.8, 9.6];
+      const T_STAR    = 10.2;
+      const T_MSG     = 11.8;
+      const ROT_SPEED = 0.31;
+
+      function createRNG(seed = 7) {
+        let s = seed >>> 0;
+        const rand = () => {
+          s = (s + 0x6D2B79F5) | 0;
+          let t = Math.imul(s ^ (s >>> 15), 1 | s);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+        const uniform = (a, b) => a + (b - a) * rand();
+        const normal = (mean = 0, std = 1) => {
+          const u1 = Math.max(1e-7, rand());
+          const u2 = rand();
+          return mean + std * Math.sqrt(-2 * Math.log(u1)) * Math.cos(TAU * u2);
+        };
+        return { rand, uniform, normal };
+      }
+
+      const clip = (v, a, b) => Math.max(a, Math.min(b, v));
+      const lerp = (a, b, t) => a + (b - a) * t;
+
+      function unit(x, y, z) {
+        const len = Math.hypot(x, y, z) || 1;
+        return [x / len, y / len, z / len];
+      }
+
+      function envelope(y) {
+        const u = clip((Y1 - y) / (Y1 - Y0), 0, 1);
+        return 0.78 * Math.pow(u, 0.9);
+      }
+
+      function growTime(y) {
+        const u = clip((y - GROUND) / (Y1 - GROUND), 0, 1);
+        return T_GROW[0] + (T_GROW[1] - T_GROW[0]) * u;
+      }
+
+      function fibSphere(n) {
+        const pts = [];
+        const golden = Math.PI * (3 - Math.sqrt(5));
+        for (let i = 0; i < n; i++) {
+          const y = 1 - (i / (n - 1)) * 2;
+          const r = Math.sqrt(Math.max(0, 1 - y * y));
+          const theta = golden * i;
+          pts.push([Math.cos(theta) * r, y, Math.sin(theta) * r]);
+        }
+        return pts;
+      }
+
+      let treePoints = [];
+      let giftPoints = [];
+      let gifts = [];
+      let skyStars = [];
+      let snowFlakes = [];
+      let burstSnow = [];
+      let groundDots = [];
+      const numLights = 190;
+
+      function buildScene() {
+        const rng = createRNG(7);
+        treePoints = [];
+        giftPoints = [];
+        gifts = [];
+        burstSnow = [];
+        const tips = [];
+
+        const addTreePoint = (x, y, z, nx, ny, nz, col, ao, tAppear, kind, phase = 0) => {
+          treePoints.push({ x, y, z, nx, ny, nz, col, ao, tAppear, kind, phase });
+        };
+
+        // 0. Ствол
+        for (let i = 0; i < 280; i++) {
+          const y = lerp(GROUND, Y0 + 0.14, rng.rand());
+          const a = rng.rand() * TAU;
+          const r = 0.095 * (0.85 + 0.2 * rng.rand());
+          addTreePoint(Math.cos(a) * r, y, Math.sin(a) * r, Math.cos(a), 0, Math.sin(a), TRUNK_COL, 0.6, growTime(y), "TRUNK");
+        }
+
+        // 1. Внутренний тёмный конус
+        for (let i = 0; i < 1800; i++) {
+          const y = lerp(Y0 + 0.02, Y1 - 0.04, rng.rand());
+          const r = envelope(y) * 0.62;
+          const a = rng.rand() * TAU;
+          addTreePoint(Math.cos(a) * r, y, Math.sin(a) * r, Math.cos(a), 0.2, Math.sin(a), [10, 24, 14], 0.25, growTime(y), "INNER");
+        }
+
+        // 2. Хвоя
+        const layers = 28;
+        for (let i = 0; i < layers; i++) {
+          const y = lerp(Y0 + 0.02, Y1 - 0.05, i / (layers - 1));
+          const u = (y - Y0) / (Y1 - Y0);
+          const R = envelope(y) + 0.06;
+          const nb = Math.floor(7 + 13 * (1 - u));
+
+          for (let b = 0; b < nb; b++) {
+            const a = (TAU * (b + 0.5 * rng.rand())) / nb + i * 0.77;
+            const L = R * rng.uniform(0.86, 1.08);
+            const n = Math.floor(22 + 160 * L);
+            const dx = Math.cos(a), dz = Math.sin(a);
+            const sx = -Math.sin(a), sz = Math.cos(a);
+
+            for (let k = 0; k < n; k++) {
+              const s = Math.pow(rng.rand(), 0.65);
+              const sl = s * L;
+              const spread = (0.026 + 0.095 * s) * rng.normal(0, 1);
+              const px = dx * sl + sx * spread;
+              const pz = dz * sl + sz * spread;
+              const py = y + 0.055 * sl - 0.17 * sl * sl + 0.012 * rng.normal(0, 1);
+
+              const [nx, ny, nz] = unit(
+                dx * 0.75 + 0.3 * rng.normal(0, 1),
+                0.55 + 0.3 * rng.normal(0, 1),
+                dz * 0.75 + 0.3 * rng.normal(0, 1)
+              );
+
+              const ao = (0.30 + 0.70 * Math.pow(s, 1.3)) * rng.uniform(0.75, 1.1);
+              const isSnow = s > 0.52 && rng.rand() < 0.065 * s && ny > 0.15;
+
+              const greenCol = [
+                26 + 32 * s * rng.uniform(0.7, 1.2),
+                124 + 98 * s * rng.uniform(0.7, 1.2),
+                46 + 38 * s * rng.uniform(0.7, 1.2)
+              ];
+
+              addTreePoint(
+                px, py, pz, nx, ny, nz,
+                isSnow ? WHITE : greenCol,
+                isSnow ? 1.0 : ao,
+                growTime(py),
+                isSnow ? "SNOW_TIP" : "NEEDLE",
+                rng.rand() * TAU
+              );
+            }
+
+            const tl = L * rng.uniform(0.72, 0.98);
+            tips.push([dx * tl, y + 0.055 * tl - 0.17 * tl * tl, dz * tl]);
+          }
+        }
+
+        // 3. Гирлянда
+        const garlandSteps = 600;
+        const turns = 5.0;
+        for (let i = 0; i < garlandSteps; i++) {
+          const u = i / (garlandSteps - 1);
+          const yg = lerp(Y0 + 0.04, Y1 - 0.10, u);
+          const ag = u * TAU * turns;
+          const swag = -0.055 * Math.abs(Math.sin(ag * 2.5));
+          const rg = envelope(yg) + 0.075;
+          const gx = Math.cos(ag) * rg;
+          const gy = yg + swag;
+          const gz = Math.sin(ag) * rg;
+          const tApp = lerp(T_GARLAND[0], T_GARLAND[1], u);
+
+          for (let j = 0; j < 2; j++) {
+            addTreePoint(
+              gx + rng.normal(0, 0.012),
+              gy + rng.normal(0, 0.012),
+              gz + rng.normal(0, 0.012),
+              Math.cos(ag), 0.3, Math.sin(ag),
+              GOLD, 0.95, tApp, "GARLAND", rng.rand() * TAU
+            );
+          }
+        }
+
+        // 4. Шары
+        const sphere = fibSphere(85);
+        const numBalls = 36;
+        for (let k = 0; k < numBalls; k++) {
+          const u = (k + rng.rand()) / numBalls;
+          const y = lerp(Y0 + 0.06, Y1 - 0.14, u * 0.94);
+          const a = k * 2.39996 + rng.rand() * 0.4;
+          const r = envelope(y) + 0.035;
+          const cx = Math.cos(a) * r;
+          const cy = y - 0.03;
+          const cz = Math.sin(a) * r;
+          const rad = 0.056 + 0.028 * (1 - u);
+
+          const roll = rng.rand();
+          const bCol = roll < 0.52 ? RED : roll < 0.78 ? GOLD : SILVER;
+          const tApp = lerp(T_BALLS[0], T_BALLS[1], u);
+
+          for (const [sx, sy, sz] of sphere) {
+            addTreePoint(
+              cx + sx * rad, cy + sy * rad, cz + sz * rad,
+              sx, sy, sz, bCol, 1.0, tApp, "BALL"
+            );
+          }
+        }
+
+        // 5. Огоньки
+        const lightColors = [
+          [255, 220, 120],
+          [255, 95, 95],
+          [110, 210, 255],
+          [130, 255, 160],
+          [255, 165, 230]
+        ];
+        for (let i = 0; i < numLights; i++) {
+          let lx, ly, lz;
+          if (i < tips.length && rng.rand() < 0.72) {
+            [lx, ly, lz] = tips[i % tips.length];
+            lx += rng.normal(0, 0.02);
+            ly += rng.normal(0, 0.02);
+            lz += rng.normal(0, 0.02);
+          } else {
+            const u = rng.rand();
+            ly = lerp(Y0 + 0.03, Y1 - 0.08, u);
+            const r = envelope(ly) + rng.uniform(-0.02, 0.055);
+            const a = rng.rand() * TAU;
+            lx = Math.cos(a) * r;
+            lz = Math.sin(a) * r;
+          }
+          addTreePoint(lx, ly, lz, 0, 1, 0, lightColors[i % lightColors.length], 1.25, T_STAR, "LIGHT", rng.rand() * TAU);
+        }
+
+        // 6. Подарки (как отдельные перетаскиваемые 3D-объекты)
+        const addGiftBox = (cx, cz, w, h, d, yaw, boxCol, ribCol, tApp) => {
+          const giftIdx = gifts.length;
+          gifts.push({
+            cx, cz,
+            h, rMax: Math.max(w, d) * 0.65,
+            tAppear: tApp,
+            lift: 0,
+            vy: 0,
+            sx: -999, sy: -999, sr: 0, depth: 999
+          });
+
+          const cosY = Math.cos(yaw), sinY = Math.sin(yaw);
+          const stepsX = Math.max(12, Math.round(w * 64));
+          const stepsY = Math.max(10, Math.round(h * 64));
+          const stepsZ = Math.max(12, Math.round(d * 64));
+
+          const putFace = (lx, ly, lz, lnx, lny, lnz, kind, ao = 0.92) => {
+            const rx = lx * cosY - lz * sinY;
+            const rz = lx * sinY + lz * cosY;
+            const ry = GROUND + h * 0.5 + ly;
+            const rnx = lnx * cosY - lnz * sinY;
+            const rnz = lnx * sinY + lnz * cosY;
+            giftPoints.push({
+              giftIdx,
+              lx: rx, ly: ry, lz: rz,
+              nx: rnx, ny: lny, nz: rnz,
+              col: kind === "RIBBON" ? ribCol : boxCol,
+              ao, kind
+            });
+          };
+
+          for (let ix = 0; ix <= stepsX; ix++) {
+            const u = ix / stepsX - 0.5;
+            const lx = u * w;
+            for (let iz = 0; iz <= stepsZ; iz++) {
+              const v = iz / stepsZ - 0.5;
+              const lz = v * d;
+              const isRib = Math.abs(u) < 0.13 || Math.abs(v) < 0.13;
+              const isEdge = Math.abs(u) > 0.45 || Math.abs(v) > 0.45;
+              putFace(lx, h * 0.5, lz, 0, 1, 0, isRib ? "RIBBON" : "GIFT", isEdge ? 1.08 : 0.95);
+            }
+          }
+
+          for (let iy = 0; iy <= stepsY; iy++) {
+            const v = iy / stepsY - 0.5;
+            const ly = v * h;
+            for (let ix = 0; ix <= stepsX; ix++) {
+              const u = ix / stepsX - 0.5;
+              const isRib = Math.abs(u) < 0.13;
+              const isEdge = Math.abs(u) > 0.46 || Math.abs(v) > 0.44;
+              const kind = isRib ? "RIBBON" : "GIFT";
+              const ao = isEdge ? 1.05 : 0.9;
+              putFace(u * w, ly, d * 0.5, 0, 0, 1, kind, ao);
+              putFace(u * w, ly, -d * 0.5, 0, 0, -1, kind, ao);
+            }
+            for (let iz = 0; iz <= stepsZ; iz++) {
+              const u = iz / stepsZ - 0.5;
+              const isRib = Math.abs(u) < 0.13;
+              const isEdge = Math.abs(u) > 0.46 || Math.abs(v) > 0.44;
+              const kind = isRib ? "RIBBON" : "GIFT";
+              const ao = isEdge ? 1.05 : 0.9;
+              putFace(w * 0.5, ly, u * d, 1, 0, 0, kind, ao);
+              putFace(-w * 0.5, ly, u * d, -1, 0, 0, kind, ao);
+            }
+          }
+
+          // Объёмный бантик
+          const rBow = Math.min(w, d) * 0.36;
+          for (let k = 0; k < 48; k++) {
+            const a = (k / 48) * TAU;
+            const petal = Math.abs(Math.cos(2 * a));
+            for (let s = 0.25; s <= 1.0; s += 0.35) {
+              const r = rBow * petal * s;
+              const lx = Math.cos(a) * r;
+              const lz = Math.sin(a) * r;
+              const ly = h * 0.5 + 0.02 + 0.08 * Math.sin(petal * s * Math.PI);
+              putFace(lx, ly, lz, Math.cos(a) * 0.4, 0.9, Math.sin(a) * 0.4, "RIBBON", 1.25);
+            }
+          }
+          for (let dx = -0.025; dx <= 0.025; dx += 0.025) {
+            for (let dz = -0.025; dz <= 0.025; dz += 0.025) {
+              putFace(dx, h * 0.5 + 0.045, dz, 0, 1, 0, "RIBBON", 1.3);
+            }
+          }
+        };
+
+        addGiftBox(0.55, 0.36, 0.36, 0.28, 0.34, 0.38, RED, GOLD, T_GIFTS[0]);
+        addGiftBox(-0.56, 0.38, 0.34, 0.25, 0.32, -0.45, BLUE_BOX, WHITE, T_GIFTS[0] + 0.35);
+        addGiftBox(0.06, -0.62, 0.38, 0.30, 0.34, 0.22, GREEN_BOX, RED, T_GIFTS[0] + 0.7);
+        addGiftBox(-0.46, -0.48, 0.30, 0.22, 0.28, 0.85, PURPLE_BOX, GOLD, T_GIFTS[0] + 1.0);
+        addGiftBox(0.54, -0.38, 0.28, 0.20, 0.28, -0.75, GOLD, RED, T_GIFTS[0] + 1.3);
+
+        // 7. Звёзды
+        skyStars = [];
+        for (let i = 0; i < 150; i++) {
+          skyStars.push({
+            col: Math.floor(rng.rand() * COLS),
+            row: Math.floor(rng.rand() * (ROWS * 0.62)),
+            phase: rng.rand() * TAU,
+            speed: rng.uniform(1.2, 3.5),
+            baseChar: rng.rand() < 0.25 ? "+" : "."
+          });
+        }
+
+        // 8. Снег
+        snowFlakes = [];
+        for (let i = 0; i < 100; i++) {
+          snowFlakes.push({
+            x: rng.rand() * COLS,
+            y: rng.rand() * ROWS,
+            vy: rng.uniform(2.8, 6.2),
+            vx: rng.uniform(-0.7, 0.7),
+            phase: rng.rand() * TAU,
+            ch: rng.rand() < 0.35 ? "*" : "+"
+          });
+        }
+
+        // 9. Земля
+        groundDots = [];
+        for (let i = 0; i < 520; i++) {
+          const r = rng.uniform(0.4, 3.8);
+          const a = rng.rand() * TAU;
+          groundDots.push({
+            x: Math.cos(a) * r,
+            z: Math.sin(a) * r,
+            ch: r < 1.3 ? "=" : r < 2.4 ? "-" : "."
+          });
+        }
+      }
+
+      // =========================================================
+      // 3. Физика ёлки и интерактивность
+      // =========================================================
+      let treeBendX = 0;
+      let treeBendY = 0;
+      let treeVelX = 0;
+      let treeVelY = 0;
+      let targetBendX = 0;
+      let targetBendY = 0;
+
+      let dragMode = null; // null | "tree" | "gift"
+      let dragGiftIdx = -1;
+      let grabH = 1.0;
+      let grabStartGx = 0;
+      let grabStartGy = 0;
+      let grabBaseBendX = 0;
+      let grabBaseBendY = 0;
+
+      let lastPointerGx = -100;
+      let lastPointerGy = -100;
+      let hoverRustleGx = -100;
+      let hoverRustleGy = -100;
+      let hoverRustlePower = 0;
+
+      const CAM_Z = 2.65;
+      const ASPECT = 0.58;
+
+      function projectPoint(x, y, z) {
+        const depth = CAM_Z - z;
+        if (depth <= 0.25) return null;
+        const scale = 72 / depth;
+        const px = COLS * 0.5 + x * scale;
+        const py = ROWS * 0.49 - y * scale * ASPECT;
+        return { px, py, depth, scale };
+      }
+
+      function bendCurve(y) {
+        const h = clip((y - GROUND) / (Y1 - GROUND), 0, 1.12);
+        return 0.22 * h + 0.78 * h * h;
+      }
+
+      function spawnShakenSnow(amount) {
+        for (let i = 0; i < amount; i++) {
+          const h = 0.25 + Math.random() * 0.75;
+          const y = lerp(Y0, Y1, h);
+          const halfW = envelope(y) * 28;
+          const bx = COLS * 0.5 + (Math.random() * 2 - 1) * halfW + treeBendX * 26 * h;
+          const by = ROWS * 0.49 - y * 27 * ASPECT;
+          burstSnow.push({
+            x: bx,
+            y: by,
+            vx: treeVelX * 6 + (Math.random() - 0.5) * 8,
+            vy: Math.random() * 4 + 2,
+            life: 1.0 + Math.random() * 1.1,
+            ch: Math.random() < 0.4 ? "*" : "."
+          });
+        }
+      }
+
+      function updatePhysics(dt) {
+        // Пружинно-демпфирующая физика ёлки
+        if (dragMode === "tree") {
+          const prevX = treeBendX;
+          const prevY = treeBendY;
+          const follow = 1 - Math.exp(-18 * dt);
+          treeBendX = lerp(treeBendX, targetBendX, follow);
+          treeBendY = lerp(treeBendY, targetBendY, follow);
+          treeVelX = (treeBendX - prevX) / Math.max(dt, 0.008);
+          treeVelY = (treeBendY - prevY) / Math.max(dt, 0.008);
+        } else {
+          // Упругий возврат как у реального ствола с хвоей
+          const k = 78.0;
+          const damp = 3.8;
+          const accX = -k * treeBendX - damp * treeVelX;
+          const accY = -k * 1.15 * treeBendY - damp * treeVelY;
+          treeVelX += accX * dt;
+          treeVelY += accY * dt;
+          treeBendX += treeVelX * dt;
+          treeBendY += treeVelY * dt;
+
+          if (Math.abs(treeBendX) < 0.0005 && Math.abs(treeVelX) < 0.001) {
+            treeBendX = 0; treeVelX = 0;
+          }
+          if (Math.abs(treeBendY) < 0.0005 && Math.abs(treeVelY) < 0.001) {
+            treeBendY = 0; treeVelY = 0;
+          }
+        }
+
+        // Затухание шелеста от курсора
+        hoverRustlePower = Math.max(0, hoverRustlePower - dt * 2.8);
+
+        // Физика падения/подпрыгивания подарков
+        for (let i = 0; i < gifts.length; i++) {
+          const g = gifts[i];
+          if (dragMode === "gift" && dragGiftIdx === i) {
+            g.lift = lerp(g.lift, 0.09, 1 - Math.exp(-16 * dt));
+            g.vy = 0;
+          } else if (g.lift > 0.0005 || Math.abs(g.vy) > 0.001) {
+            g.vy -= 2.4 * dt; // гравитация
+            g.lift += g.vy * dt;
+            if (g.lift <= 0) {
+              g.lift = 0;
+              if (Math.abs(g.vy) > 0.14) {
+                g.vy = -g.vy * 0.42; // мягкий отскок
+              } else {
+                g.vy = 0;
+              }
+            }
+          }
+        }
+
+        // Стряхнутый с веток снег
+        for (let i = burstSnow.length - 1; i >= 0; i--) {
+          const s = burstSnow[i];
+          s.x += s.vx * dt;
+          s.y += s.vy * dt;
+          s.vy += 6.5 * dt;
+          s.life -= dt;
+          if (s.life <= 0 || s.y >= ROWS) {
+            burstSnow.splice(i, 1);
+          }
+        }
+      }
+
+      // =========================================================
+      // 4. ASCII Рендер
+      // =========================================================
+      function pointInPoly(px, py, poly) {
+        let res = false;
+        for (let i = 0; i < poly.length; i++) {
+          const [x1, y1] = poly[i];
+          const [x2, y2] = poly[(i + 1) % poly.length];
+          if (((y1 > py) !== (y2 > py)) && (px < ((x2 - x1) * (py - y1)) / (y2 - y1) + x1)) {
+            res = !res;
+          }
+        }
+        return res;
+      }
+
+      function drawStar(gridChar, gridCol, gridDepth, cx, cy, size, t, flash) {
+        const tint = [
+          lerp(GOLD[0], 255, flash),
+          lerp(GOLD[1], 255, flash),
+          lerp(GOLD[2], 255, flash)
+        ];
+
+        const putCell = (gx, gy, ch, mult) => {
+          if (gx < 0 || gx >= COLS || gy < 0 || gy >= ROWS) return;
+          gridChar[gy * COLS + gx] = ch;
+          gridCol[gy * COLS + gx] = [
+            Math.min(255, tint[0] * mult),
+            Math.min(255, tint[1] * mult),
+            Math.min(255, tint[2] * mult)
+          ];
+          gridDepth[gy * COLS + gx] = -999;
+        };
+
+        const rayChars = ["-", "/", "|", "\\"];
+        for (let k = 0; k < 8; k++) {
+          const ang = (k * TAU) / 8 + 0.1 * Math.sin(t * 0.7) + treeBendX * 0.4;
+          if (Math.sin(ang) < -0.3) continue;
+          const reach =
+            size *
+            (2.8 + 0.75 * Math.sin(t * 3 + k * 1.3)) *
+            (k % 2 === 0 ? 1.0 : 0.65) *
+            (1 + 1.5 * flash);
+          const deg = ((ang * 180) / Math.PI) % 180;
+          const normDeg = deg < 0 ? deg + 180 : deg;
+          const ch = rayChars[Math.round(normDeg / 45) % 4];
+
+          for (let s = size * 1.05; s < reach; s += 0.45) {
+            const rx = Math.round(cx + Math.cos(ang) * s * 1.25);
+            const ry = Math.round(cy - Math.sin(ang) * s * 0.85);
+            const fade = Math.max(0.25, 1 - s / reach);
+            putCell(rx, ry, ch, fade * (0.9 + 0.5 * flash));
+          }
+        }
+
+        const poly = [];
+        for (let i = 0; i < 10; i++) {
+          const a = (i * Math.PI) / 5 - Math.PI / 2 + treeBendX * 0.25;
+          const r = i % 2 === 0 ? size * 1.18 : size * 0.48;
+          poly.push([cx + Math.cos(a) * r * 1.45, cy + Math.sin(a) * r * 0.95]);
+        }
+
+        const rBox = Math.ceil(size * 1.6);
+        for (let dy = -rBox; dy <= rBox; dy++) {
+          for (let dx = -rBox * 2; dx <= rBox * 2; dx++) {
+            const px = cx + dx;
+            const py = cy + dy;
+            if (pointInPoly(px, py, poly)) {
+              const dist = Math.hypot(dx * 0.65, dy);
+              putCell(Math.round(px), Math.round(py), dist < size * 0.5 ? "@" : "#", 1.15 + 0.4 * flash);
+            }
+          }
+        }
+      }
+
+      const RAMP = " .:-=+*vxo%&#W@";
+      const gridChar = new Array(COLS * ROWS);
+      const gridCol = new Array(COLS * ROWS);
+      const gridDepth = new Array(COLS * ROWS);
+
+      const canvas = document.getElementById("screen");
+      const ctx = canvas.getContext("2d");
+
+      function setupCanvas() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = W * dpr;
+        canvas.height = H * dpr;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.font = `${FONT_PX}px ${MONO}`;
+        ctx.textBaseline = "middle";
+        ctx.textAlign = "center";
+      }
+
+      let simTime = 0;
+      let paused = false;
+      let lastTs = performance.now();
+
+      function renderFrame(t) {
+        gridChar.fill("");
+        gridCol.fill(null);
+        gridDepth.fill(1e9);
+
+        const rot = t * ROT_SPEED;
+        const cosR = Math.cos(rot);
+        const sinR = Math.sin(rot);
+
+        // 1. Звёзды
+        for (const s of skyStars) {
+          const tw = 0.5 + 0.5 * Math.sin(t * s.speed + s.phase);
+          if (tw > 0.25) {
+            const idx = s.row * COLS + s.col;
+            const b = Math.round(70 + 135 * tw);
+            gridChar[idx] = tw > 0.88 ? "*" : s.baseChar;
+            gridCol[idx] = [b, b + 8, b + 20];
+            gridDepth[idx] = 100;
+          }
+        }
+
+        // 2. Земля
+        for (const g of groundDots) {
+          const rx = g.x * cosR + g.z * sinR;
+          const rz = -g.x * sinR + g.z * cosR;
+          const pr = projectPoint(rx, GROUND - 0.02, rz);
+          if (!pr) continue;
+          const gx = Math.round(pr.px);
+          const gy = Math.round(pr.py);
+          if (gx >= 0 && gx < COLS && gy >= 0 && gy < ROWS) {
+            const idx = gy * COLS + gx;
+            if (pr.depth < gridDepth[idx]) {
+              const fade = clip(1.15 - pr.depth / 5.5, 0.18, 0.7);
+              gridChar[idx] = g.ch;
+              gridCol[idx] = [95 * fade, 110 * fade, 138 * fade];
+              gridDepth[idx] = pr.depth;
+            }
+          }
+        }
+
+        const lightDir = unit(0.5, 0.7, 0.55);
+        const lightsOn = t >= T_STAR;
+        let lettersCount = 0;
+
+        // 3. Точки ёлки (с учётом упругого изгиба и шелеста от курсора)
+        for (let i = 0; i < treePoints.length; i++) {
+          const p = treePoints[i];
+          if (t < p.tAppear) continue;
+          if (p.kind === "LIGHT" && !lightsOn) continue;
+
+          const rx0 = p.x * cosR + p.z * sinR;
+          const rz = -p.x * sinR + p.z * cosR;
+
+          const curve = bendCurve(p.y);
+          const bx = rx0 + treeBendX * curve;
+          const by = p.y - Math.abs(treeBendX) * 0.16 * curve - treeBendY * 0.32 * curve;
+
+          const pr = projectPoint(bx, by, rz);
+          if (!pr) continue;
+
+          let gx = Math.round(pr.px);
+          let gy = Math.round(pr.py);
+
+          // Лёгкий локальный шелест, если рядом возят курсором/пальцем
+          let rustleBoost = 0;
+          if (hoverRustlePower > 0.02 && p.kind !== "INNER") {
+            const dist = Math.hypot(pr.px - hoverRustleGx, pr.py - hoverRustleGy);
+            if (dist < 6.5) {
+              const w = (1 - dist / 6.5) * hoverRustlePower;
+              gx += Math.round(Math.sin(t * 28 + p.phase) * w * 1.4);
+              gy += Math.round(Math.cos(t * 24 + p.phase) * w * 0.8);
+              rustleBoost = w * 0.25;
+            }
+          }
+
+          if (gx < 0 || gx >= COLS || gy < 0 || gy >= ROWS) continue;
+
+          const idx = gy * COLS + gx;
+          if (pr.depth >= gridDepth[idx]) continue;
+
+          if (p.kind === "INNER") {
+            gridChar[idx] = ".";
+            gridCol[idx] = [10, 18, 12];
+            gridDepth[idx] = pr.depth;
+            continue;
+          }
+
+          const rnx = p.nx * cosR + p.nz * sinR;
+          const rnz = -p.nx * sinR + p.nz * cosR;
+          const diff = Math.max(0, rnx * lightDir[0] + p.ny * lightDir[1] + rnz * lightDir[2]);
+          let lum = (0.30 + 0.70 * diff) * p.ao + rustleBoost;
+          let ch = RAMP[clip(Math.floor(lum * (RAMP.length - 1)), 1, RAMP.length - 1)];
+
+          if (p.kind === "GARLAND") {
+            const pulse = 0.82 + 0.2 * Math.sin(t * 3 + p.phase);
+            lum = 0.82 * pulse + rustleBoost;
+            ch = "@#=-~"[i % 5];
+          } else if (p.kind === "BALL") {
+            const spec = Math.pow(Math.max(0, rnz), 8) * 0.85;
+            lum = 0.35 + 0.65 * diff + spec + rustleBoost;
+            ch = lum > 0.85 ? "@" : lum > 0.55 ? "#" : "o";
+          } else if (p.kind === "LIGHT") {
+            const tw = 0.45 + 0.55 * Math.sin(t * 4.5 + p.phase);
+            if (tw < 0.25) continue;
+            lum = 0.95 + 0.45 * tw + rustleBoost;
+            ch = tw > 0.75 ? "*" : "+";
+          } else if (p.kind === "NEEDLE") {
+            const chars = "vx%&#WX";
+            ch = chars[clip(Math.floor(lum * (chars.length - 1)), 0, chars.length - 1)];
+          }
+
+          const shade = clip(0.34 + lum * 0.88, 0.18, 1.32);
+          gridChar[idx] = ch;
+          gridCol[idx] = [
+            Math.min(255, p.col[0] * shade),
+            Math.min(255, p.col[1] * shade),
+            Math.min(255, p.col[2] * shade)
+          ];
+          gridDepth[idx] = pr.depth;
+        }
+
+        // 4. Проекция центров подарков (для точного попадания мышью/пальцем)
+        for (let gi = 0; gi < gifts.length; gi++) {
+          const g = gifts[gi];
+          const rx = g.cx * cosR + g.cz * sinR;
+          const rz = -g.cx * sinR + g.cz * cosR;
+          const pr = projectPoint(rx, GROUND + g.h * 0.5 + g.lift, rz);
+          if (pr) {
+            g.sx = pr.px;
+            g.sy = pr.py;
+            g.sr = g.rMax * pr.scale;
+            g.depth = pr.depth;
+          } else {
+            g.sx = -999;
+          }
+        }
+
+        // 5. Точки подарков
+        for (let i = 0; i < giftPoints.length; i++) {
+          const p = giftPoints[i];
+          const g = gifts[p.giftIdx];
+          if (t < g.tAppear) continue;
+
+          const age = t - g.tAppear;
+          const wx = g.cx + p.lx;
+          const wy = p.ly + g.lift;
+          const wz = g.cz + p.lz;
+
+          const rx = wx * cosR + wz * sinR;
+          const rz = -wx * sinR + wz * cosR;
+          const pr = projectPoint(rx, wy, rz);
+          if (!pr) continue;
+
+          const gx = Math.round(pr.px);
+          const gy = Math.round(pr.py);
+          if (gx < 0 || gx >= COLS || gy < 0 || gy >= ROWS) continue;
+
+          const idx = gy * COLS + gx;
+          if (pr.depth >= gridDepth[idx]) continue;
+
+          const rnx = p.nx * cosR + p.nz * sinR;
+          const rnz = -p.nx * sinR + p.nz * cosR;
+          const diff = Math.max(0, rnx * lightDir[0] + p.ny * lightDir[1] + rnz * lightDir[2]);
+          const pop = clip(age / 0.4, 0, 1);
+          const isHeld = dragMode === "gift" && dragGiftIdx === p.giftIdx;
+          const boost = isHeld ? 1.18 : 1.0;
+
+          let lum, ch;
+          if (p.kind === "RIBBON") {
+            lum = (0.78 + 0.55 * diff) * p.ao * pop * boost;
+            ch = lum > 0.95 ? "@" : "*";
+          } else {
+            lum = (0.58 + 0.62 * diff) * p.ao * pop * boost;
+            ch = lum > 0.82 ? "#" : "%";
+          }
+
+          const shade = clip(0.34 + lum * 0.88, 0.18, 1.35);
+          gridChar[idx] = ch;
+          gridCol[idx] = [
+            Math.min(255, p.col[0] * shade),
+            Math.min(255, p.col[1] * shade),
+            Math.min(255, p.col[2] * shade)
+          ];
+          gridDepth[idx] = pr.depth;
+        }
+
+        // 6. Звезда на вершине (изгибается вместе с макушкой)
+        if (lightsOn) {
+          const starY = Y1 + 0.09;
+          const starCurve = bendCurve(starY);
+          const starProj = projectPoint(
+            treeBendX * starCurve,
+            starY - Math.abs(treeBendX) * 0.16 * starCurve - treeBendY * 0.32 * starCurve,
+            0
+          );
+          if (starProj) {
+            const flash = Math.pow(clip(1 - (t - T_STAR) / 1.0, 0, 1), 2);
+            const on = 0.5 + 0.5 * Math.sin(t * 3.2);
+            drawStar(gridChar, gridCol, gridDepth, starProj.px, starProj.py, 2.15 + 0.45 * on, t, flash);
+          }
+        }
+
+        // 7. Снег + стряхнутые снежинки
+        for (const f of snowFlakes) {
+          const sx = ((f.x + f.vx * t + Math.sin(t * 1.4 + f.phase) * 1.5) % COLS + COLS) % COLS;
+          const sy = (f.y + f.vy * t) % ROWS;
+          const gx = Math.floor(sx);
+          const gy = Math.floor(sy);
+          const idx = gy * COLS + gx;
+          if (!gridChar[idx] || gridDepth[idx] > 3.0) {
+            gridChar[idx] = f.ch;
+            gridCol[idx] = [200, 216, 240];
+          }
+        }
+        for (const s of burstSnow) {
+          const gx = Math.round(s.x);
+          const gy = Math.round(s.y);
+          if (gx >= 0 && gx < COLS && gy >= 0 && gy < ROWS) {
+            const idx = gy * COLS + gx;
+            const alpha = clip(s.life, 0.3, 1);
+            gridChar[idx] = s.ch;
+            gridCol[idx] = [240 * alpha, 246 * alpha, 255 * alpha];
+          }
+        }
+
+        // 8. Надпись "HAPPY NEW YEAR 2027"
+        if (t > T_MSG) {
+          const row = ROWS - 7;
+          const x0 = Math.floor((COLS - MESSAGE.length) / 2);
+          const shown = Math.min(MESSAGE.length, Math.floor((t - T_MSG) * 13));
+          const palette = [GOLD, RED, BLUE_BOX, GREEN_BOX];
+
+          for (let r = row - 1; r <= row + 1; r++) {
+            for (let c = Math.max(0, x0 - 2); c < Math.min(COLS, x0 + shown + 2); c++) {
+              gridChar[r * COLS + c] = "";
+            }
+          }
+
+          for (let i = 0; i < shown; i++) {
+            const ch = MESSAGE[i];
+            if (ch === " ") continue;
+            const tint = palette[(Math.floor(i / 2) + Math.floor(t * 1.6)) % palette.length];
+            const pulse = 0.88 + 0.22 * Math.sin(t * 5 + i * 0.4);
+            const idx = row * COLS + (x0 + i);
+            gridChar[idx] = ch;
+            gridCol[idx] = [
+              Math.min(255, tint[0] * pulse),
+              Math.min(255, tint[1] * pulse),
+              Math.min(255, tint[2] * pulse)
+            ];
+          }
+        }
+
+        // Отрисовка
+        ctx.fillStyle = "#06080d";
+        ctx.fillRect(0, 0, W, H);
+
+        for (let r = 0; r < ROWS; r++) {
+          const py = r * CH + CH * 0.5;
+          for (let c = 0; c < COLS; c++) {
+            const idx = r * COLS + c;
+            const ch = gridChar[idx];
+            if (!ch) continue;
+            if (gridDepth[idx] < 50) lettersCount++;
+            const col = gridCol[idx];
+            ctx.fillStyle = `rgb(${col[0] | 0},${col[1] | 0},${col[2] | 0})`;
+            ctx.fillText(ch, c * CW + CW * 0.5, py);
+          }
+        }
+
+        drawHUD(t, lightsOn ? numLights : 0, lettersCount);
+      }
+
+      function drawHUD(t, activeLights, lettersCount) {
+        const deg = ((t * ROT_SPEED * 180) / Math.PI) % 360;
+        ctx.save();
+        ctx.font = `12px ${MONO}`;
+        ctx.textBaseline = "top";
+
+        ctx.textAlign = "right";
+        ctx.fillStyle = `rgb(${GOLD.join(",")})`;
+        ctx.fillText(`t ${t.toFixed(2).padStart(5, "0")}`, W - 14, 10);
+
+        ctx.textAlign = "left";
+        ctx.fillStyle = `rgb(${SIGN_COL.join(",")})`;
+        ctx.fillText("new_year_2027.js", 14, H - 56);
+
+        ctx.fillStyle = `rgb(${DIM_COL.join(",")})`;
+        ctx.fillText(
+          `rotation ${deg.toFixed(2).padStart(6, "0")}°    lights  ${activeLights}`,
+          14,
+          H - 38
+        );
+        ctx.fillText(`letters  ${lettersCount.toLocaleString("en-US")}`, 14, H - 20);
+
+        ctx.textAlign = "right";
+        ctx.fillStyle = paused ? "#e06c75" : `rgb(${GOLD.join(",")})`;
+        ctx.fillText(paused ? "● paused" : "● running · 30", W - 14, H - 20);
+        ctx.restore();
+      }
+
+      // =========================================================
+      // 5. Обработка мыши и тача (ёлка + подарки)
+      // =========================================================
+      function getGridPos(e) {
+        const rect = canvas.getBoundingClientRect();
+        const x = ((e.clientX - rect.left) / rect.width) * W;
+        const y = ((e.clientY - rect.top) / rect.height) * H;
+        return { gx: x / CW, gy: y / CH };
+      }
+
+      function findGiftAt(gx, gy) {
+        let bestIdx = -1;
+        let bestDepth = 1e9;
+        for (let i = 0; i < gifts.length; i++) {
+          const g = gifts[i];
+          if (simTime < g.tAppear || g.sx < -100) continue;
+          const dist = Math.hypot(gx - g.sx, (gy - g.sy) * 1.3);
+          if (dist <= Math.max(5.5, g.sr * 1.15) && g.depth < bestDepth) {
+            bestDepth = g.depth;
+            bestIdx = i;
+          }
+        }
+        return bestIdx;
+      }
+
+      function isOverTree(gx, gy) {
+        const starProj = projectPoint(treeBendX, Y1 + 0.09, 0);
+        const baseProj = projectPoint(0, GROUND, 0);
+        const topGy = starProj ? starProj.py - 4 : 12;
+        const botGy = baseProj ? baseProj.py + 1 : 54;
+        if (gy < topGy || gy > botGy) return null;
+
+        const h = clip((botGy - gy) / (botGy - topGy), 0, 1);
+        const centerGx = COLS * 0.5 + treeBendX * 28 * (0.22 * h + 0.78 * h * h);
+        const halfW = 3 + 26 * (1 - h * 0.9);
+        if (Math.abs(gx - centerGx) <= halfW) {
+          return { h: Math.max(0.25, h) };
+        }
+        return null;
+      }
+
+      canvas.addEventListener("pointerdown", (e) => {
+        ChiptunePlayer.unlockAndStart();
+        updateMusicBtn();
+
+        const { gx, gy } = getGridPos(e);
+        lastPointerGx = gx;
+        lastPointerGy = gy;
+
+        // 1. Сначала проверяем подарки
+        const giftHit = findGiftAt(gx, gy);
+        if (giftHit !== -1) {
+          dragMode = "gift";
+          dragGiftIdx = giftHit;
+          canvas.style.cursor = "grabbing";
+          canvas.setPointerCapture(e.pointerId);
+          return;
+        }
+
+        // 2. Затем проверяем ёлку
+        const treeHit = isOverTree(gx, gy);
+        if (treeHit) {
+          dragMode = "tree";
+          grabH = treeHit.h;
+          grabStartGx = gx;
+          grabStartGy = gy;
+          grabBaseBendX = treeBendX;
+          grabBaseBendY = treeBendY;
+          targetBendX = treeBendX;
+          targetBendY = treeBendY;
+          canvas.style.cursor = "grabbing";
+          canvas.setPointerCapture(e.pointerId);
+        }
+      });
+
+      canvas.addEventListener("pointermove", (e) => {
+        const { gx, gy } = getGridPos(e);
+        const vx = gx - lastPointerGx;
+        const vy = gy - lastPointerGy;
+        lastPointerGx = gx;
+        lastPointerGy = gy;
+
+        if (dragMode === "gift" && dragGiftIdx !== -1) {
+          // Обратная проекция курсора на плоскость пола y = GROUND + h*0.4
+          const g = gifts[dragGiftIdx];
+          const planeY = GROUND + g.h * 0.4;
+          const safeGy = Math.max(ROWS * 0.49 + 3.5, gy);
+          const scale = (safeGy - ROWS * 0.49) / (-planeY * ASPECT);
+          const depth = clip(72 / scale, 1.15, 4.6);
+          const wz = CAM_Z - depth;
+          const wx = (gx - COLS * 0.5) / (72 / depth);
+
+          // Перевод из экранных координат в локальные координаты вращающегося пола
+          const rot = simTime * ROT_SPEED;
+          const cosR = Math.cos(rot);
+          const sinR = Math.sin(rot);
+          let lx = wx * cosR - wz * sinR;
+          let lz = wx * sinR + wz * cosR;
+
+          // Ограничим радиус сцены, чтобы подарок не улетел за край
+          const r = Math.hypot(lx, lz);
+          if (r > 1.25) {
+            lx = (lx / r) * 1.25;
+            lz = (lz / r) * 1.25;
+          }
+          g.cx = lx;
+          g.cz = lz;
+          return;
+        }
+
+        if (dragMode === "tree") {
+          const sens = 1 / (26 * Math.max(0.4, grabH));
+          targetBendX = clip(grabBaseBendX + (gx - grabStartGx) * sens, -0.78, 0.78);
+          targetBendY = clip(grabBaseBendY + (gy - grabStartGy) * sens * 0.55, -0.35, 0.35);
+          return;
+        }
+
+        // Обычное наведение / скольжение пальцем по ёлке -> лёгкое покачивание и шелест
+        const giftHover = findGiftAt(gx, gy);
+        const treeHover = isOverTree(gx, gy);
+        canvas.style.cursor = (giftHover !== -1 || treeHover) ? "grab" : "default";
+
+        if (treeHover && (Math.abs(vx) > 0.05 || Math.abs(vy) > 0.05)) {
+          const impulse = clip(vx * 0.055 * treeHover.h, -0.35, 0.35);
+          treeVelX = clip(treeVelX + impulse, -1.6, 1.6);
+          treeVelY = clip(treeVelY + vy * 0.02, -0.8, 0.8);
+          hoverRustleGx = gx;
+          hoverRustleGy = gy;
+          hoverRustlePower = Math.min(1.0, hoverRustlePower + Math.hypot(vx, vy) * 0.16);
+        }
+      });
+
+      function releasePointer(e) {
+        if (dragMode === "tree") {
+          const stretch = Math.hypot(treeBendX, treeBendY);
+          if (stretch > 0.14) {
+            spawnShakenSnow(Math.min(26, Math.round(stretch * 40)));
+          }
+        }
+        if (dragMode !== null) {
+          dragMode = null;
+          dragGiftIdx = -1;
+          canvas.style.cursor = "grab";
+          if (e && canvas.hasPointerCapture && canvas.hasPointerCapture(e.pointerId)) {
+            canvas.releasePointerCapture(e.pointerId);
+          }
+        }
+      }
+
+      canvas.addEventListener("pointerup", releasePointer);
+      canvas.addEventListener("pointercancel", releasePointer);
+
+      // =========================================================
+      // 6. Главный цикл и кнопки управления
+      // =========================================================
+      function loop(now) {
+        const dt = Math.min(0.08, (now - lastTs) / 1000);
+        lastTs = now;
+        if (!paused) simTime += dt;
+        updatePhysics(dt);
+        renderFrame(simTime);
+        requestAnimationFrame(loop);
+      }
+
+      const btnMusic   = document.getElementById("btnMusic");
+      const btnPause   = document.getElementById("btnPause");
+      const btnRestart = document.getElementById("btnRestart");
+      const btnShot    = document.getElementById("btnShot");
+
+      function updateMusicBtn() {
+        const on = ChiptunePlayer.isEnabled();
+        btnMusic.textContent = on ? "M · Music: ON" : "M · Music: OFF";
+        btnMusic.classList.toggle("active", on);
+      }
+
+      function toggleMusic() {
+        ChiptunePlayer.setEnabled(!ChiptunePlayer.isEnabled());
+        updateMusicBtn();
+      }
+
+      function togglePause() {
+        ChiptunePlayer.unlockAndStart();
+        paused = !paused;
+        btnPause.textContent = paused ? "Space · Resume" : "Space · Pause";
+      }
+
+      function restart() {
+        ChiptunePlayer.unlockAndStart();
+        simTime = 0;
+        paused = false;
+        treeBendX = 0; treeBendY = 0;
+        treeVelX = 0; treeVelY = 0;
+        buildScene();
+        btnPause.textContent = "Space · Pause";
+      }
+
+      function saveScreenshot() {
+        const link = document.createElement("a");
+        link.download = `ascii-new-year-2027-${Math.floor(simTime)}s.png`;
+        link.href = canvas.toDataURL("image/png");
+        link.click();
+      }
+
+      btnMusic.addEventListener("click", toggleMusic);
+      btnPause.addEventListener("click", togglePause);
+      btnRestart.addEventListener("click", restart);
+      btnShot.addEventListener("click", saveScreenshot);
+
+      window.addEventListener("keydown", (e) => {
+        if (e.code === "Space") {
+          e.preventDefault();
+          togglePause();
+        } else if (e.key === "m" || e.key === "M" || e.key === "ь" || e.key === "Ь") {
+          toggleMusic();
+        } else if (e.key === "r" || e.key === "R" || e.key === "к" || e.key === "К") {
+          restart();
+        } else if (e.key === "s" || e.key === "S" || e.key === "ы" || e.key === "Ы") {
+          saveScreenshot();
+        }
+      });
+
+      setupCanvas();
+      buildScene();
+      updateMusicBtn();
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>
